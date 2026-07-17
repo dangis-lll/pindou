@@ -116,8 +116,11 @@ class BoardSpec:
 class GenerationProfile:
     image_type: str = "自动"
     target: str = "干净"
-    max_colors: int = 24
+    # Kept in the project format for backwards compatibility. The desktop UI
+    # now always fills this with the selected color system's complete size.
+    max_colors: int = 291
     inventory_policy: str = "忽略库存"
+    fit_mode: str = "裁剪铺满"
     dither_strength: float = 0.0
     brightness: float = 1.0
     contrast: float = 1.0
@@ -166,6 +169,25 @@ class PatternGrid:
 
     def copy(self) -> "PatternGrid":
         return PatternGrid(self.width, self.height, self.cells.copy())
+
+    def placed_on(self, width: int, height: int, offset_x: int = 0, offset_y: int = 0) -> "PatternGrid":
+        """Place this grid on an empty canvas and keep only the overlap."""
+        result = PatternGrid.empty(width, height)
+        source_x0 = max(0, -offset_x); source_y0 = max(0, -offset_y)
+        source_x1 = min(self.width, width - offset_x); source_y1 = min(self.height, height - offset_y)
+        if source_x0 >= source_x1 or source_y0 >= source_y1:
+            return result
+        copy_width = source_x1 - source_x0
+        for source_y in range(source_y0, source_y1):
+            destination_y = source_y + offset_y
+            source_start = source_y * self.width + source_x0
+            destination_start = destination_y * width + source_x0 + offset_x
+            result.cells[destination_start : destination_start + copy_width] = self.cells[source_start : source_start + copy_width]
+        return result
+
+    def resized_from_top_left(self, width: int, height: int) -> "PatternGrid":
+        """Resize the canvas using the top-left cell as the fixed origin."""
+        return self.placed_on(width, height)
 
     def iter_positions(self, color_id: str) -> Iterable[tuple[int, int]]:
         for index, value in enumerate(self.cells):

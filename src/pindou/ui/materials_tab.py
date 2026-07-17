@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QAbstractItemView, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QFileDialog, QInputDialog, QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -13,6 +13,7 @@ from pindou.palettes import BRANDS, get_palette_sets, palette_diagnostics
 from pindou.palettes.editing import add_palette_color, migrate_inventory_color, remove_palette_color, replace_palette_color
 from pindou.palettes.io import load_palette, save_palette, validate_palette
 from .context import AppContext
+from .controls import StyledComboBox as QComboBox
 from .palette_color_dialog import PaletteColorDialog
 
 

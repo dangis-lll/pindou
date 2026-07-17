@@ -41,16 +41,15 @@ def get_palette(brand: str) -> Palette:
 
 
 def get_palette_sets(brand: str) -> list[PaletteSet]:
-    """Return deterministic built-in whitelists in the source table order.
+    """Return only verified-in-data candidate ranges.
 
-    These are quantity presets for the unverified startup table, not claims that
-    every manufacturer's retail kit contains exactly the same codes.
+    The bundled mapping is a full cross-brand catalog and does not describe the
+    contents of retail 24/48/72-color kits. Prefix slicing would create
+    hue-biased, misleading sets, so smaller sets require an explicit whitelist
+    before they can be exposed here.
     """
     palette = get_palette(brand)
-    sizes = [size for size in (24, 48, 72, 96, 120, 144, 221) if size < len(palette.colors)]
-    result = [PaletteSet(brand, f"{size} 色", tuple(color.code for color in palette.colors[:size])) for size in sizes]
-    result.append(PaletteSet(brand, f"全部 {len(palette.colors)} 色", tuple(color.code for color in palette.colors)))
-    return result
+    return [PaletteSet(brand, f"全部 {len(palette.colors)} 色", tuple(color.code for color in palette.colors))]
 
 
 def get_palette_set(brand: str, name: str) -> Palette:

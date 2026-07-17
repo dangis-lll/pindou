@@ -52,7 +52,7 @@ class CropDialog(QDialog):
             spin = QSpinBox(); spin.setRange(0, 90); spin.setSuffix(" %"); spin.setValue(round(value)); spin.valueChanged.connect(self._changed)
             self.spins[label] = spin; form.addRow(label, spin)
         reset = QPushButton("恢复完整图片"); reset.clicked.connect(self._reset); form.addRow(reset)
-        form.addRow(QLabel("绿色框内的区域会参与图纸生成。\n裁剪之后仍会按底板比例居中填充。", objectName="helper"))
+        form.addRow(QLabel("绿色框内的区域会参与图纸生成。\n裁剪后会按生成页选择的图片适配方式处理。", objectName="helper"))
         content.addLayout(form); root.addLayout(content, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok)
         buttons.accepted.connect(self.accept); buttons.rejected.connect(self.reject); root.addWidget(buttons)

@@ -6,12 +6,11 @@ from PySide6.QtCore import QStandardPaths, QThreadPool, QTimer, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QTabWidget
 
-from pindou.exporters import export_pattern_pdf, export_pattern_png, export_usage_csv, export_usage_xlsx
+from pindou.exporters import export_pattern_pdf, export_pattern_png
 from pindou.persistence import AppRepository, load_project, save_grid, save_project
 from .build_tab import BuildTab
 from .context import AppContext
 from .editor_tab import EditorTab
-from .materials_tab import MaterialsTab
 from .theme import DARK_STYLE, STYLE
 from .workers import FunctionWorker
 
@@ -27,9 +26,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("拼豆工作台")
         self.resize(1460, 900); self.setMinimumSize(1080, 680)
         tabs = QTabWidget(); tabs.setDocumentMode(True)
-        tabs.addTab(MaterialsTab(self.context), "01  材料与底板")
-        tabs.addTab(EditorTab(self.context), "02  生成与编辑")
-        tabs.addTab(BuildTab(self.context), "03  制作模式")
+        tabs.addTab(EditorTab(self.context), "01  图纸生成与编辑")
+        tabs.addTab(BuildTab(self.context), "02  制作模式")
         self.setCentralWidget(tabs); self._create_actions()
         self._autosave_timer = QTimer(self); self._autosave_timer.setSingleShot(True); self._autosave_timer.setInterval(1600)
         self._autosave_timer.timeout.connect(self._autosave)
@@ -56,12 +54,10 @@ class MainWindow(QMainWindow):
         export_menu = file_menu.addMenu("导出")
         preview_png = QAction("预览 PNG…", self); preview_png.triggered.connect(lambda: self._export_png(False))
         pattern_png = QAction("带色号图纸 PNG…", self); pattern_png.triggered.connect(lambda: self._export_png(True))
-        pattern_pdf = QAction("分底板图纸 PDF…", self); pattern_pdf.triggered.connect(self._export_pdf)
-        usage_csv = QAction("用量与采购 CSV…", self); usage_csv.triggered.connect(self._export_csv)
-        usage_xlsx = QAction("用量与采购 XLSX…", self); usage_xlsx.triggered.connect(self._export_xlsx)
+        pattern_pdf = QAction("分页图纸 PDF…", self); pattern_pdf.triggered.connect(self._export_pdf)
         grid_json = QAction("可编辑图纸 JSON…", self); grid_json.triggered.connect(lambda: self._export_grid("json"))
         grid_csv = QAction("可编辑图纸 CSV…", self); grid_csv.triggered.connect(lambda: self._export_grid("csv"))
-        export_menu.addActions((preview_png, pattern_png, pattern_pdf, usage_csv, usage_xlsx, grid_json, grid_csv))
+        export_menu.addActions((preview_png, pattern_png, pattern_pdf, grid_json, grid_csv))
         view_menu = self.menuBar().addMenu("视图")
         dark = QAction("深色主题", self); dark.setCheckable(True); dark.toggled.connect(self._toggle_theme)
         view_menu.addAction(dark)
@@ -70,7 +66,7 @@ class MainWindow(QMainWindow):
         board = self.context.project.board
         from pindou.core.models import PatternGrid, PatternProject
         project = PatternProject("未命名图纸", board, self.context.palette.brand, PatternGrid.empty(board.grid_width, board.grid_height))
-        project.capture_palette(self.context.palette); project.inventory_profile = self.context.inventory.name
+        project.capture_palette(self.context.palette)
         self.context.set_project(project)
         self.current_path = None; self.setWindowTitle("拼豆工作台")
 
@@ -85,7 +81,7 @@ class MainWindow(QMainWindow):
             self.current_path = None if autosave else path
             if not autosave: self.context.repository.add_recent(path)
             suffix = "（自动恢复）" if autosave else ""
-            self.setWindowTitle(f"{project.name}{suffix} — 拼豆工作台")
+            self.setWindowTitle(f"{project.name}{suffix} - 拼豆工作台")
         except Exception as exc:
             QMessageBox.critical(self, "无法打开", str(exc))
 
@@ -108,7 +104,7 @@ class MainWindow(QMainWindow):
             self.context.project.name = previous_name
             QMessageBox.critical(self, "保存失败", str(exc)); return False
         self.context.repository.add_recent(self.current_path)
-        self.setWindowTitle(f"{self.context.project.name} — 拼豆工作台"); return True
+        self.setWindowTitle(f"{self.context.project.name} - 拼豆工作台"); return True
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._autosave()
@@ -130,16 +126,8 @@ class MainWindow(QMainWindow):
         if path: self._run_export(lambda: export_pattern_png(self.context.project, self.context.palette, path, show_codes=show_codes))
 
     def _export_pdf(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "导出分底板 PDF", f"{self.context.project.name}-分底板.pdf", "PDF (*.pdf)")
+        path, _ = QFileDialog.getSaveFileName(self, "导出分页图纸 PDF", f"{self.context.project.name}-图纸.pdf", "PDF (*.pdf)")
         if path: self._run_export(lambda: export_pattern_pdf(self.context.project, self.context.palette, path))
-
-    def _export_csv(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "导出用量 CSV", f"{self.context.project.name}-用量.csv", "CSV (*.csv)")
-        if path: self._run_export(lambda: export_usage_csv(self.context.project, self.context.palette, self.context.inventory, path))
-
-    def _export_xlsx(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "导出用量 XLSX", f"{self.context.project.name}-用量.xlsx", "XLSX (*.xlsx)")
-        if path: self._run_export(lambda: export_usage_xlsx(self.context.project, self.context.palette, self.context.inventory, path))
 
     def _run_export(self, operation) -> None:  # noqa: ANN001
         worker = FunctionWorker(operation)

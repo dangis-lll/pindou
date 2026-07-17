@@ -109,6 +109,18 @@ def test_normalized_crop_is_applied_before_resize(tmp_path) -> None:
     assert all(pixel[:3] == (0, 0, 255) for pixel in cropped.getdata())
 
 
+def test_complete_image_fit_adds_transparent_padding(tmp_path) -> None:
+    source = tmp_path / "portrait.png"
+    Image.new("RGB", (9, 16), "red").save(source)
+    profile = GenerationProfile(image_type="原生像素画", fit_mode="完整显示（空白补边）")
+    fitted = prepare_reference(source, 10, 10, profile)
+    assert fitted.size == (10, 10)
+    assert fitted.getpixel((0, 5))[3] == 0
+    assert fitted.getpixel((5, 5))[:3] == (255, 0, 0)
+    generated = generate_pattern(source, 10, 10, get_palette("MARD"), profile)
+    assert all(generated.grid.get(0, y) is None for y in range(10))
+
+
 def test_color_temperature_shifts_red_and_blue_channels() -> None:
     image = Image.new("RGB", (1, 1), (120, 120, 120))
     warm = adjust_color_temperature(image, 1.0).getpixel((0, 0))

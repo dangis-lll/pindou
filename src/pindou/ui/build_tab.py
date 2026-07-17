@@ -3,14 +3,14 @@ from __future__ import annotations
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QMessageBox, QProgressBar, QPushButton, QToolButton, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QProgressBar, QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
 from pindou.canvas import MiniMapWidget, PatternView
 from pindou.core.build import toggle_completed_region
-from pindou.core.inventory import deduct_project, release_project, reserve_project
 from .context import AppContext
+from .controls import StyledComboBox as QComboBox
 
 
 class BuildTab(QWidget):
@@ -58,8 +58,6 @@ class BuildTab(QWidget):
         self.project_progress = QProgressBar(); self.project_progress.setFormat("总进度 %p%"); side.addWidget(self.project_progress)
         complete = QPushButton("标记整色完成", objectName="primaryButton"); complete.clicked.connect(self._complete_color); side.addWidget(complete)
         reset_progress = QPushButton("重置当前制作进度", objectName="secondaryButton"); reset_progress.clicked.connect(self._reset_progress); side.addWidget(reset_progress)
-        self.reserve_button = QPushButton("预留图纸所需库存", objectName="secondaryButton"); self.reserve_button.clicked.connect(self._toggle_reservation); side.addWidget(self.reserve_button)
-        deduct = QPushButton("完成制作并扣减库存", objectName="secondaryButton"); deduct.clicked.connect(self._deduct_inventory); side.addWidget(deduct)
         content.addWidget(panel); root.addLayout(content, 1)
         context.project_changed.connect(self.reload); self.reload()
         self._blink_timer = QTimer(self); self._blink_timer.setInterval(520); self._blink_timer.timeout.connect(self._blink_step)
@@ -87,7 +85,6 @@ class BuildTab(QWidget):
                 pixmap = QPixmap(22, 22); pixmap.fill(QColor(color.display_hex)); item.setIcon(__import__("PySide6.QtGui", fromlist=["QIcon"]).QIcon(pixmap))
             self.queue.addItem(item)
         self._refresh_current()
-        self.reserve_button.setText("释放已预留库存" if project.inventory_reservation else "预留图纸所需库存")
 
     def _refresh_current(self) -> None:
         project = self.context.project; order = project.build.color_order; counts = project.grid.counts(); lookup = self.context.palette.by_id()
@@ -218,24 +215,3 @@ class BuildTab(QWidget):
             self.context.project.build.current_index = order.index(current) if current in order else 0
             self.sort_order.blockSignals(True); self.sort_order.setCurrentText("自定义拖动"); self.sort_order.blockSignals(False)
             self._refresh_current(); self.context.project_changed.emit()
-
-    def _toggle_reservation(self) -> None:
-        project = self.context.project
-        try:
-            if project.inventory_reservation: release_project(project, self.context.inventory)
-            else: reserve_project(project, self.context.inventory)
-            self.context.repository.save_inventory(self.context.inventory)
-            self.context.materials_changed.emit(); self.context.project_changed.emit(); self.reload()
-        except Exception as exc:
-            QMessageBox.warning(self, "库存操作未完成", str(exc))
-
-    def _deduct_inventory(self) -> None:
-        answer = QMessageBox.question(self, "确认扣减", "将按当前图纸用量扣减实际库存。此操作不能通过图纸撤销，是否继续？")
-        if answer != QMessageBox.StandardButton.Yes: return
-        try:
-            deduct_project(self.context.project, self.context.inventory)
-            self.context.repository.save_inventory(self.context.inventory)
-            self.context.materials_changed.emit(); self.context.project_changed.emit(); self.reload()
-            QMessageBox.information(self, "库存已扣减", "实际用量已从当前库存方案扣除。")
-        except Exception as exc:
-            QMessageBox.warning(self, "无法扣减库存", str(exc))

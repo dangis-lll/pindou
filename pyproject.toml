@@ -7,7 +7,7 @@ name = "pindou"
 version = "0.1.0"
 description = "Offline fuse-bead pattern workstation"
 requires-python = ">=3.10"
-dependencies = ["PySide6", "numpy", "Pillow", "scipy"]
+dependencies = ["PySide6", "numpy", "Pillow", "scipy", "reportlab", "openpyxl"]
 
 [project.scripts]
 pindou = "pindou.app:main"

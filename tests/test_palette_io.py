@@ -24,11 +24,12 @@ def test_full_builtin_palettes_are_available() -> None:
 
 def test_builtin_palette_quantity_sets_are_real_subsets() -> None:
     sets = get_palette_sets("MARD")
-    assert sets[0].name == "24 色"
-    assert len(sets[0].color_codes) == 24
-    palette = get_palette_set("MARD", "24 色")
-    assert len(palette.colors) == 24
-    assert palette.set_name == "24 色"
+    assert len(sets) == 1
+    assert sets[0].name == "全部 291 色"
+    assert len(sets[0].color_codes) == 291
+    palette = get_palette_set("MARD", "全部 291 色")
+    assert len(palette.colors) == 291
+    assert palette.set_name == "全部 291 色"
 
 
 def test_palette_json_and_csv_round_trip(tmp_path) -> None:

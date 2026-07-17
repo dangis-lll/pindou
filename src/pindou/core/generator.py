@@ -88,6 +88,11 @@ def prepare_image(
         resample = Image.Resampling.NEAREST
     else:
         resample = Image.Resampling.BOX
+    if profile.fit_mode == "完整显示（空白补边）":
+        contained = ImageOps.contain(image, (width, height), method=resample)
+        result = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        result.alpha_composite(contained, ((width - contained.width) // 2, (height - contained.height) // 2))
+        return result
     return ImageOps.fit(image, (width, height), method=resample, centering=(0.5, 0.5))
 
 
@@ -289,7 +294,7 @@ def generate_pattern(
             grid = _cleanup(grid, passes=2)
             grid, _ = remove_small_components(grid, maximum_size=3)
             reduction = reduce_palette_colors(
-                grid, palette, max(2, min(profile.max_colors, 12)),
+                grid, palette, max(2, profile.max_colors),
                 inventory=inventory if profile.inventory_policy != "忽略库存" else None,
                 activation_cost=0.65, shortage_cost=12.0, rare_color_cost=5.0,
             )
@@ -299,6 +304,12 @@ def generate_pattern(
                 grid, palette, max(2, profile.max_colors),
                 inventory=inventory if profile.inventory_policy != "忽略库存" else None,
             ).grid
+
+    # Transparent pixels represent intentional empty cells, including padding
+    # from the complete-image fit mode. Cleanup must not grow colors into them.
+    opaque = pixels[..., 3].reshape(-1) >= 32
+    for index in np.flatnonzero(~opaque):
+        grid.cells[int(index)] = None
 
     counts = grid.counts()
     missing = 0
