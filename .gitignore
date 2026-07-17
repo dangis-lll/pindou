@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.pindou
+*.sqlite3
+dist/
+build/
+*.spec
+
