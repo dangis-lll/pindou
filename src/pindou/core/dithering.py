@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from .color_space import srgb_to_oklab
 from .models import Palette, PatternGrid
@@ -17,7 +16,7 @@ def error_diffusion(
     if not colors:
         raise ValueError("色板为空")
     palette_rgb = palette.rgb_values.astype(np.float64, copy=False)
-    tree = cKDTree(palette.oklab_values)
+    palette_oklab = palette.oklab_values
     work = pixels[..., :3].astype(np.float64).copy()
     alpha = pixels[..., 3]
     height, width = alpha.shape
@@ -34,9 +33,11 @@ def error_diffusion(
             if alpha[y, x] < 32:
                 continue
             current = np.clip(work[y, x], 0, 255)
-            distance, chosen = tree.query(srgb_to_oklab(current[None, :])[0])
-            chosen = int(chosen); selected = palette_rgb[chosen]
-            cells[y * width + x] = colors[chosen].id; distances.append(float(distance))
+            current_oklab = srgb_to_oklab(current[None, :])[0]
+            squared_distances = np.sum((palette_oklab - current_oklab) ** 2, axis=1)
+            chosen = int(np.argmin(squared_distances)); selected = palette_rgb[chosen]
+            cells[y * width + x] = colors[chosen].id
+            distances.append(float(np.sqrt(squared_distances[chosen])))
             error = (current - selected) * strength
             for dx, dy, weight in base:
                 dx = -dx if reverse else dx

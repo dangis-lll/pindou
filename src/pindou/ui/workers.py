@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 class WorkerSignals(QObject):
     result = Signal(object)
     error = Signal(str)
-    finished = Signal()
+    finished = Signal(object)
 
 
 class FunctionWorker(QRunnable):
@@ -25,5 +25,5 @@ class FunctionWorker(QRunnable):
         except Exception:
             self.signals.error.emit(traceback.format_exc())
         finally:
-            self.signals.finished.emit()
+            self.signals.finished.emit(self)
 

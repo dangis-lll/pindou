@@ -22,7 +22,7 @@ def main() -> None:
             started = time.perf_counter()
             result = generate_pattern(
                 source, size, size, palette,
-                GenerationProfile(image_type="照片", target="还原", max_colors=48),
+                GenerationProfile(image_type="照片"),
             )
             elapsed = time.perf_counter() - started
             print(f"{size}x{size}: {elapsed:.3f}s, {len(result.grid.cells)} cells, {result.metrics.colors_used} colors")

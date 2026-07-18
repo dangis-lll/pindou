@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QGraphicsObject, QGraphicsScene, QGraphicsView, QStyleOptionGraphicsItem
 
@@ -20,11 +20,16 @@ class PatternItem(QGraphicsObject):
         self.palette = Palette("MARD", [])
         self.board = BoardSpec()
         self.cell_size = 18.0
+        self.axis_margin = 30.0
         self.highlight_color: str | None = None
         self.dim_others = False
         self.show_codes = False
         self.completed_cells: set[int] = set()
         self.selection_rect: tuple[int, int, int, int] | None = None
+        self.move_preview_source: tuple[int, int, int, int] | None = None
+        self.move_preview_target: tuple[int, int] | None = None
+        self.move_preview_cells: list[str | None] = []
+        self.preview_cells: set[int] = set()
         self.guide_cell: int | None = None
         self.guide_cells: set[int] = set()
         self.hide_others = False
@@ -42,11 +47,17 @@ class PatternItem(QGraphicsObject):
         self._overview_key: tuple | None = None
 
     def boundingRect(self) -> QRectF:
+        grid = self.grid_rect()
+        return grid.adjusted(-self.axis_margin, -self.axis_margin, 20, 20)
+
+    def grid_rect(self) -> QRectF:
         return QRectF(0, 0, self.grid.width * self.cell_size, self.grid.height * self.cell_size)
 
     def set_content(self, grid: PatternGrid, palette: Palette, board: BoardSpec) -> None:
         self.prepareGeometryChange()
         self.grid, self.palette, self.board = grid, palette, board
+        self.preview_cells.clear()
+        self.clear_move_preview()
         self.invalidate_overview()
         self.update()
 
@@ -84,14 +95,15 @@ class PatternItem(QGraphicsObject):
         end_x = min(self.grid.width, int(exposed.right() // self.cell_size) + 1)
         start_y = max(0, int(exposed.top() // self.cell_size))
         end_y = min(self.grid.height, int(exposed.bottom() // self.cell_size) + 1)
-        overview = QStyleOptionGraphicsItem.levelOfDetailFromTransform(painter.worldTransform()) * self.cell_size < 3.0
+        display_cell_size = QStyleOptionGraphicsItem.levelOfDetailFromTransform(painter.worldTransform()) * self.cell_size
+        overview = display_cell_size < 3.0
         painter.setPen(Qt.PenStyle.NoPen)
         if overview:
-            painter.drawImage(self.boundingRect(), self._overview_image())
+            painter.drawImage(self.grid_rect(), self._overview_image())
         else:
             for y in range(start_y, end_y):
                 for x in range(start_x, end_x):
-                    color_id = self.grid.get(x, y)
+                    color_id = self._display_color(x, y)
                     if color_id is None:
                         fill = QColor("#ECEDE8")
                     else:
@@ -119,17 +131,20 @@ class PatternItem(QGraphicsObject):
                         painter.drawRect(rect.adjusted(2, 2, -2, -2)); painter.setPen(Qt.PenStyle.NoPen)
                     if self.flash_highlight and self.highlight_color and color_id == self.highlight_color:
                         painter.fillRect(rect.adjusted(2, 2, -2, -2), QColor(255, 255, 255, 100))
-                    if self.show_codes and self.cell_size >= 26 and color_id in lookup:
-                        painter.setPen(QColor("#202624"))
+                    if self.show_codes and display_cell_size >= 12 and color_id in lookup:
+                        background = lookup[color_id].rgb
+                        luminance = 0.2126 * background[0] + 0.7152 * background[1] + 0.0722 * background[2]
+                        painter.setPen(QColor("#FFFFFF") if luminance < 125 else QColor("#202624"))
                         font = painter.font()
-                        font.setPixelSize(max(7, int(self.cell_size * 0.28)))
+                        font.setPixelSize(max(6, int(self.cell_size * 0.32)))
+                        font.setBold(True)
                         painter.setFont(font)
                         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, lookup[color_id].code)
                         painter.setPen(Qt.PenStyle.NoPen)
 
         if self.reference_visible and self.reference_image and not self.reference_image.isNull():
             painter.save(); painter.setOpacity(self.reference_opacity)
-            painter.drawImage(self.boundingRect(), self.reference_image)
+            painter.drawImage(self.grid_rect(), self.reference_image)
             painter.restore()
 
         if self.show_grid and not overview:
@@ -145,17 +160,62 @@ class PatternItem(QGraphicsObject):
                 painter.drawLine(x * self.cell_size, 0, x * self.cell_size, self.grid.height * self.cell_size)
             for y in range(10, self.grid.height, 10):
                 painter.drawLine(0, y * self.cell_size, self.grid.width * self.cell_size, y * self.cell_size)
+            painter.save()
+            painter.setPen(QPen(QColor("#4E5B55"), 1.0))
+            font = painter.font(); font.setPixelSize(11); font.setBold(True); painter.setFont(font)
+            for x in range(0, self.grid.width + 1, 10):
+                position = x * self.cell_size
+                painter.drawLine(position, -5, position, 0)
+                painter.drawText(QRectF(position - 18, -26, 36, 18), Qt.AlignmentFlag.AlignCenter, str(x))
+            for y in range(0, self.grid.height + 1, 10):
+                position = y * self.cell_size
+                painter.drawLine(-5, position, 0, position)
+                painter.drawText(QRectF(-29, position - 9, 22, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(y))
+            painter.drawText(QRectF(self.grid.width * self.cell_size + 4, -26, 16, 18), Qt.AlignmentFlag.AlignCenter, "X")
+            painter.drawText(QRectF(-28, self.grid.height * self.cell_size + 3, 20, 17), Qt.AlignmentFlag.AlignCenter, "Y")
+            painter.restore()
 
         if self.show_board_boundaries:
             painter.setPen(QPen(QColor("#26866D"), 2.1))
+            painter.drawRect(self.grid_rect().adjusted(1, 1, -1, -1))
             for x in range(self.board.columns, self.grid.width, self.board.columns):
                 painter.drawLine(x * self.cell_size, 0, x * self.cell_size, self.grid.height * self.cell_size)
             for y in range(self.board.rows, self.grid.height, self.board.rows):
                 painter.drawLine(0, y * self.cell_size, self.grid.width * self.cell_size, y * self.cell_size)
+        if self.preview_cells:
+            painter.save(); painter.setBrush(QColor(45, 132, 109, 72)); painter.setPen(QPen(QColor("#1F6F5C"), 1.6))
+            for index in self.preview_cells:
+                if not 0 <= index < len(self.grid.cells): continue
+                x, y = index % self.grid.width, index // self.grid.width
+                rect = QRectF(x * self.cell_size, y * self.cell_size, self.cell_size, self.cell_size)
+                painter.drawRect(rect.adjusted(1.5, 1.5, -1.5, -1.5))
+            painter.restore()
         if self.selection_rect:
             x, y, width, height = self.selection_rect
             painter.setPen(QPen(QColor("#1F6F5C"), 2, Qt.PenStyle.DashLine))
             painter.drawRect(QRectF(x * self.cell_size, y * self.cell_size, width * self.cell_size, height * self.cell_size).adjusted(1, 1, -1, -1))
+
+    def _display_color(self, x: int, y: int) -> str | None:
+        """Return the live drag preview color without mutating the project grid."""
+        source = self.move_preview_source; target = self.move_preview_target
+        if source and target:
+            source_x, source_y, width, height = source
+            target_x, target_y = target
+            if target_x <= x < target_x + width and target_y <= y < target_y + height:
+                return self.move_preview_cells[(y - target_y) * width + x - target_x]
+            if source_x <= x < source_x + width and source_y <= y < source_y + height:
+                return None
+        return self.grid.get(x, y)
+
+    def set_move_preview(
+        self, source: tuple[int, int, int, int], target: tuple[int, int], cells: list[str | None],
+    ) -> None:
+        self.move_preview_source = source; self.move_preview_target = target; self.move_preview_cells = list(cells)
+        self.update()
+
+    def clear_move_preview(self) -> None:
+        self.move_preview_source = None; self.move_preview_target = None; self.move_preview_cells = []
+        self.update()
 
     def mousePressEvent(self, event) -> None:  # noqa: ANN001
         x = int(event.pos().x() // self.cell_size)
@@ -183,6 +243,7 @@ class PatternView(QGraphicsView):
     cell_moved = Signal(int, int)
     cell_released = Signal(int, int)
     view_changed = Signal(QRectF)
+    outside_clicked = Signal()
 
     def __init__(self, parent=None) -> None:  # noqa: ANN001
         super().__init__(parent)
@@ -194,6 +255,8 @@ class PatternView(QGraphicsView):
         self.item.cell_moved.connect(self.cell_moved)
         self.item.cell_released.connect(self.cell_released)
         self.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        self._editing = False
+        self._pan_last: QPointF | None = None
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
@@ -236,15 +299,40 @@ class PatternView(QGraphicsView):
     def set_position_guides_visible(self, visible: bool) -> None:
         self.item.show_position_guides = visible; self.item.update()
 
+    def set_preview_cells(self, positions: list[tuple[int, int]]) -> None:
+        self.item.preview_cells = {
+            self.item.grid.index(x, y) for x, y in positions
+            if 0 <= x < self.item.grid.width and 0 <= y < self.item.grid.height
+        }
+        self.item.update()
+
+    def set_move_preview(
+        self, source: tuple[int, int, int, int], target: tuple[int, int], cells: list[str | None],
+    ) -> None:
+        self.item.set_move_preview(source, target, cells)
+
+    def clear_move_preview(self) -> None:
+        self.item.clear_move_preview()
+
     def fit_pattern(self) -> None:
         self.fitInView(self.item.boundingRect().adjusted(-12, -12, 12, 12), Qt.AspectRatioMode.KeepAspectRatio)
         self._emit_view_changed()
+
+    def ensure_minimum_cell_pixels(self, minimum: float = 14.0) -> None:
+        """Zoom in enough for per-cell details such as palette codes."""
+        current = self.item.cell_size * self.transform().m11()
+        if current < minimum and current > 0:
+            factor = min(minimum / current, 12 / max(self.transform().m11(), 0.001))
+            self.scale(factor, factor)
+            self._emit_view_changed()
 
     def reset_zoom(self) -> None:
         self.resetTransform()
         self._emit_view_changed()
 
     def set_editing(self, enabled: bool) -> None:
+        self._editing = enabled
+        self._pan_last = None
         self.setDragMode(QGraphicsView.DragMode.NoDrag if enabled else QGraphicsView.DragMode.ScrollHandDrag)
 
     def wheelEvent(self, event) -> None:  # noqa: ANN001
@@ -253,6 +341,29 @@ class PatternView(QGraphicsView):
         if 0.12 <= current * factor <= 12:
             self.scale(factor, factor)
             self._emit_view_changed()
+
+    def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if not self._editing and event.button() == Qt.MouseButton.LeftButton:
+            self._pan_last = event.position()
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept(); return
+        if self._editing and not self.item.grid_rect().contains(self.mapToScene(event.position().toPoint())):
+            self.outside_clicked.emit(); event.accept(); return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: ANN001, N802
+        if not self._editing and self._pan_last is not None:
+            delta = event.position() - self._pan_last; self._pan_last = event.position()
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - round(delta.x()))
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - round(delta.y()))
+            event.accept(); return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: ANN001, N802
+        if not self._editing and self._pan_last is not None:
+            self._pan_last = None; self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+            event.accept(); return
+        super().mouseReleaseEvent(event)
 
     def resizeEvent(self, event) -> None:  # noqa: ANN001
         super().resizeEvent(event); self._emit_view_changed()

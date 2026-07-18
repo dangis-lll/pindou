@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 
@@ -58,42 +57,6 @@ class Palette:
         return self._oklab_values
 
 
-@dataclass(frozen=True, slots=True)
-class PaletteSet:
-    brand: str
-    name: str
-    color_codes: tuple[str, ...]
-
-    def apply(self, palette: Palette) -> Palette:
-        if palette.brand != self.brand:
-            raise ValueError(f"套装 {self.name} 不属于 {palette.brand}")
-        allowed = set(self.color_codes)
-        return Palette(palette.brand, [color for color in palette.colors if color.code in allowed], self.name)
-
-
-@dataclass(slots=True)
-class InventoryItem:
-    color_id: str
-    quantity: int = 0
-    reserved: int = 0
-    pack_size: int = 1000
-    note: str = ""
-
-    @property
-    def available(self) -> int:
-        return max(0, self.quantity - self.reserved)
-
-
-@dataclass(slots=True)
-class Inventory:
-    name: str = "工作室"
-    items: dict[str, InventoryItem] = field(default_factory=dict)
-
-    def available(self, color_id: str) -> int:
-        item = self.items.get(color_id)
-        return item.available if item else 0
-
-
 @dataclass(slots=True)
 class BoardSpec:
     name: str = "29 × 29 标准板"
@@ -115,11 +78,6 @@ class BoardSpec:
 @dataclass(slots=True)
 class GenerationProfile:
     image_type: str = "自动"
-    target: str = "干净"
-    # Kept in the project format for backwards compatibility. The desktop UI
-    # now always fills this with the selected color system's complete size.
-    max_colors: int = 291
-    inventory_policy: str = "忽略库存"
     fit_mode: str = "裁剪铺满"
     dither_strength: float = 0.0
     brightness: float = 1.0
@@ -209,26 +167,15 @@ class PatternProject:
     board: BoardSpec
     palette_brand: str
     grid: PatternGrid
-    palette_colors: list[dict[str, Any]] = field(default_factory=list)
-    palette_set_name: str = ""
     profile: GenerationProfile = field(default_factory=GenerationProfile)
     build: BuildSession = field(default_factory=BuildSession)
-    inventory_profile: str = ""
-    inventory_reservation: dict[str, int] = field(default_factory=dict)
-    inventory_deducted: bool = False
     source_image: str | None = None
     edit_history_summary: list[str] = field(default_factory=list)
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    modified_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-
-    def touch(self) -> None:
-        self.modified_at = datetime.now(timezone.utc).isoformat()
 
     def record_history(self, label: str) -> None:
         label = label.strip()
         if label:
             self.edit_history_summary = (self.edit_history_summary + [label])[-100:]
-            self.touch()
 
     def normalize_build(self) -> None:
         counts = self.grid.counts(); valid_colors = set(counts)
@@ -251,40 +198,3 @@ class PatternProject:
 
     def capture_palette(self, palette: Palette) -> None:
         self.palette_brand = palette.brand
-        self.palette_set_name = palette.set_name
-        self.palette_colors = [asdict(color) for color in palette.colors]
-
-    def to_dict(self) -> dict[str, Any]:
-        value = asdict(self)
-        value["build"]["completed_colors"] = sorted(self.build.completed_colors)
-        value["build"]["completed_cells"] = sorted(self.build.completed_cells)
-        return value
-
-    @classmethod
-    def from_dict(cls, value: dict[str, Any]) -> "PatternProject":
-        grid = PatternGrid(**value["grid"])
-        board = BoardSpec(**value["board"])
-        raw_profile = dict(value.get("profile", {}))
-        if raw_profile.get("crop_rect") is not None:
-            raw_profile["crop_rect"] = tuple(raw_profile["crop_rect"])
-        profile = GenerationProfile(**raw_profile)
-        raw_build = value.get("build", {})
-        build = BuildSession(
-            color_order=list(raw_build.get("color_order", [])),
-            current_index=int(raw_build.get("current_index", 0)),
-            completed_colors=set(raw_build.get("completed_colors", [])),
-            completed_cells=set(raw_build.get("completed_cells", [])),
-        )
-        project = cls(
-            name=value["name"], board=board, palette_brand=value["palette_brand"],
-            grid=grid, palette_colors=list(value.get("palette_colors", [])),
-            palette_set_name=value.get("palette_set_name", ""), profile=profile, build=build,
-            inventory_profile=value.get("inventory_profile", ""),
-            inventory_reservation={str(k): int(v) for k, v in value.get("inventory_reservation", {}).items()},
-            inventory_deducted=bool(value.get("inventory_deducted", False)),
-            source_image=value.get("source_image"),
-            edit_history_summary=[str(item) for item in value.get("edit_history_summary", [])][-100:],
-            created_at=value.get("created_at", datetime.now(timezone.utc).isoformat()),
-            modified_at=value.get("modified_at", datetime.now(timezone.utc).isoformat()),
-        )
-        project.normalize_build(); return project

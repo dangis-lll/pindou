@@ -4,7 +4,7 @@ import json
 from functools import lru_cache
 from importlib.resources import files
 
-from pindou.core.models import Palette, PaletteColor, PaletteSet
+from pindou.core.models import Palette, PaletteColor
 
 BRANDS = ("MARD", "COCO", "MANMAN", "PANPAN", "MiXiaoWo")
 SOURCE_COMMIT = "2efee730f73dd4eb472ebde443a022d11f98bc21"
@@ -38,37 +38,3 @@ def get_palette(brand: str) -> Palette:
             version=SOURCE_COMMIT[:12], verified=False,
         ))
     return Palette(brand=brand, colors=colors, set_name=f"完整启动表 · {len(colors)} 色")
-
-
-def get_palette_sets(brand: str) -> list[PaletteSet]:
-    """Return only verified-in-data candidate ranges.
-
-    The bundled mapping is a full cross-brand catalog and does not describe the
-    contents of retail 24/48/72-color kits. Prefix slicing would create
-    hue-biased, misleading sets, so smaller sets require an explicit whitelist
-    before they can be exposed here.
-    """
-    palette = get_palette(brand)
-    return [PaletteSet(brand, f"全部 {len(palette.colors)} 色", tuple(color.code for color in palette.colors))]
-
-
-def get_palette_set(brand: str, name: str) -> Palette:
-    for palette_set in get_palette_sets(brand):
-        if palette_set.name == name:
-            return palette_set.apply(get_palette(brand))
-    raise KeyError(f"未知色板套装：{brand} / {name}")
-
-
-def palette_diagnostics(brand: str) -> list[str]:
-    source_key = _SOURCE_KEYS[brand]
-    seen: dict[str, str] = {}
-    issues: list[str] = []
-    for display_hex, mapping in _mapping().items():
-        code = str(mapping.get(source_key, "")).strip()
-        if not code or code == "-":
-            continue
-        if code in seen:
-            issues.append(f"重复色号 {code}：{seen[code]} / {display_hex}；当前使用前者")
-        else:
-            seen[code] = display_hex
-    return issues

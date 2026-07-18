@@ -39,14 +39,9 @@ def load_grid(path: str | Path, palette: Palette) -> PatternGrid:
 def save_grid(grid: PatternGrid, palette: Palette, path: str | Path) -> Path:
     destination = Path(path); lookup = palette.by_id()
     codes = [lookup[value].code if value in lookup else "" for value in grid.cells]
-    if destination.suffix.lower() == ".csv":
-        with destination.open("w", encoding="utf-8-sig", newline="") as stream:
-            writer = csv.writer(stream)
-            for y in range(grid.height): writer.writerow(codes[y * grid.width:(y + 1) * grid.width])
-    else:
-        if destination.suffix.lower() != ".json": destination = destination.with_suffix(".json")
-        rows = [codes[y * grid.width:(y + 1) * grid.width] for y in range(grid.height)]
-        destination.write_text(json.dumps({
-            "brand": palette.brand, "width": grid.width, "height": grid.height, "cells": rows,
-        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    if destination.suffix.lower() != ".json": destination = destination.with_suffix(".json")
+    rows = [codes[y * grid.width:(y + 1) * grid.width] for y in range(grid.height)]
+    destination.write_text(json.dumps({
+        "brand": palette.brand, "width": grid.width, "height": grid.height, "cells": rows,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
     return destination

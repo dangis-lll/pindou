@@ -7,7 +7,7 @@ name = "pindou"
 version = "0.1.0"
 description = "Offline fuse-bead pattern workstation"
 requires-python = ">=3.10"
-dependencies = ["PySide6", "numpy", "Pillow", "scipy", "reportlab", "openpyxl"]
+dependencies = ["PySide6-Essentials", "numpy", "Pillow", "reportlab"]
 
 [project.scripts]
 pindou = "pindou.app:main"
@@ -20,6 +20,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "pindou.palettes" = ["*.json"]
+"pindou" = ["assets/*.svg", "assets/*.png", "assets/*.ico"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

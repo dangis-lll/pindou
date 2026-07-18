@@ -1,35 +1,35 @@
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageEnhance, ImageOps
-from scipy import ndimage
-from scipy.spatial import cKDTree
 
-from .cleanup import remove_dominant_border_region, remove_small_components
 from .color_space import delta_e_ciede2000, srgb_to_lab, srgb_to_oklab
 from .dithering import error_diffusion
-from .models import GenerationProfile, Inventory, Palette, PatternGrid
-from .quantization import reduce_palette_colors
+from .models import GenerationProfile, Palette, PatternGrid
 
 
 @dataclass(slots=True)
 class GenerationMetrics:
     total_beads: int
     colors_used: int
-    missing_beads: int
     isolated_cells: int
     mean_distance: float
 
 
 @dataclass(slots=True)
 class GenerationResult:
-    target: str
     grid: PatternGrid
     metrics: GenerationMetrics
     profile: GenerationProfile
+
+    @property
+    def target(self) -> str:
+        """Stable identifier used by the editor's in-memory result list."""
+        return "还原"
 
 
 def remove_edge_background(image: Image.Image, tolerance: float = 28.0) -> Image.Image:
@@ -39,11 +39,53 @@ def remove_edge_background(image: Image.Image, tolerance: float = 28.0) -> Image
     border = np.concatenate((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]), axis=0)
     reference = np.median(border, axis=0)
     candidate = np.linalg.norm(rgb - reference, axis=2) <= tolerance
-    labels, _ = ndimage.label(candidate, structure=np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]]))
-    edge_labels = np.unique(np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1])))
-    edge_labels = edge_labels[edge_labels != 0]
-    rgba[..., 3][np.isin(labels, edge_labels)] = 0
+    connected = np.zeros(candidate.shape, dtype=bool)
+    height, width = candidate.shape
+    pending: deque[tuple[int, int]] = deque()
+
+    def enqueue(x: int, y: int) -> None:
+        if candidate[y, x] and not connected[y, x]:
+            connected[y, x] = True
+            pending.append((x, y))
+
+    for x in range(width):
+        enqueue(x, 0)
+        enqueue(x, height - 1)
+    for y in range(height):
+        enqueue(0, y)
+        enqueue(width - 1, y)
+    while pending:
+        x, y = pending.popleft()
+        if x > 0:
+            enqueue(x - 1, y)
+        if x + 1 < width:
+            enqueue(x + 1, y)
+        if y > 0:
+            enqueue(x, y - 1)
+        if y + 1 < height:
+            enqueue(x, y + 1)
+    rgba[..., 3][connected] = 0
     return Image.fromarray(rgba, "RGBA")
+
+
+def _nearest_candidates(points: np.ndarray, references: np.ndarray, count: int) -> np.ndarray:
+    """Return Euclidean nearest-reference indices without a SciPy dependency."""
+    count = min(max(1, count), len(references))
+    result = np.empty((len(points), count), dtype=np.intp)
+    reference_norms = np.sum(references * references, axis=1)
+    # Keep the temporary distance matrix small for large imported images.
+    for start in range(0, len(points), 4096):
+        batch = points[start : start + 4096]
+        distances = (
+            np.sum(batch * batch, axis=1, keepdims=True)
+            + reference_norms[None, :]
+            - 2.0 * batch @ references.T
+        )
+        if count == len(references):
+            result[start : start + len(batch)] = np.argsort(distances, axis=1)[:, :count]
+        else:
+            result[start : start + len(batch)] = np.argpartition(distances, count - 1, axis=1)[:, :count]
+    return result
 
 
 def adjust_color_temperature(image: Image.Image, amount: float) -> Image.Image:
@@ -64,10 +106,6 @@ def prepare_image(
     image: Image.Image, width: int, height: int, profile: GenerationProfile, *, filtered: bool = True,
 ) -> Image.Image:
     image = ImageOps.exif_transpose(image).convert("RGBA")
-    if profile.rotation % 360:
-        image = image.rotate(-profile.rotation, expand=True)
-    if profile.mirror_horizontal:
-        image = ImageOps.mirror(image)
     if profile.crop_rect:
         left, top, right, bottom = (float(value) for value in profile.crop_rect)
         left, top = max(0.0, min(0.99, left)), max(0.0, min(0.99, top))
@@ -75,6 +113,10 @@ def prepare_image(
         x0, y0 = round(left * image.width), round(top * image.height)
         x1, y1 = max(round(right * image.width), x0 + 1), max(round(bottom * image.height), y0 + 1)
         image = image.crop((x0, y0, x1, y1))
+    if profile.rotation % 360:
+        image = image.rotate(-profile.rotation, expand=True)
+    if profile.mirror_horizontal:
+        image = ImageOps.mirror(image)
     image = ImageEnhance.Brightness(image).enhance(profile.brightness)
     image = ImageEnhance.Contrast(image).enhance(profile.contrast)
     image = ImageEnhance.Color(image).enhance(profile.saturation)
@@ -105,131 +147,24 @@ def prepare_reference(path: str | Path, width: int, height: int, profile: Genera
         return prepare_image(image, width, height, profile, filtered=False).copy()
 
 
-def _allowed_colors(
-    palette: Palette, profile: GenerationProfile, inventory: Inventory | None
-) -> list:
+def _nearest_grid(pixels: np.ndarray, palette: Palette) -> tuple[PatternGrid, np.ndarray]:
     colors = palette.colors
-    if inventory and profile.inventory_policy in {"仅用有库存色", "严格不超库存"}:
-        colors = [color for color in colors if inventory.available(color.id) > 0]
     if not colors:
-        raise ValueError("当前库存策略下没有可用颜色")
-    return colors
-
-
-def _strict_color_candidates(
-    pixels: np.ndarray, palette: Palette, colors: list,
-    profile: GenerationProfile, inventory: Inventory,
-) -> list:
-    maximum = max(1, min(profile.max_colors, len(colors)))
-    if len(colors) <= maximum: return colors
-    opaque = pixels[..., 3].reshape(-1) >= 32; required = int(np.count_nonzero(opaque))
-    by_capacity = sorted(colors, key=lambda color: (-inventory.available(color.id), color.id))
-    if sum(inventory.available(color.id) for color in by_capacity[:maximum]) < required:
-        raise ValueError(f"最大 {maximum} 色的库存容量不足以容纳 {required} 颗豆，请增加颜色数或补充库存")
-
-    candidate_ok = srgb_to_oklab(np.asarray([color.rgb for color in colors]))
-    pixel_ok = srgb_to_oklab(pixels[..., :3]).reshape(-1, 3)
-    nearest = cKDTree(candidate_ok).query(pixel_ok, k=1)[1]
-    preview_cells = [None if not opaque[index] else colors[int(value)].id for index, value in enumerate(nearest)]
-    candidate_palette = Palette(palette.brand, list(colors), palette.set_name)
-    reduced = reduce_palette_colors(
-        PatternGrid(pixels.shape[1], pixels.shape[0], preview_cells), candidate_palette, maximum,
-        inventory=inventory, shortage_cost=1_000_000.0, rare_color_cost=0.0,
-    )
-    lookup = candidate_palette.by_id(); selected = [lookup[color_id] for color_id in reduced.selected_colors]
-    selected_ids = {color.id for color in selected}
-    capacity = sum(inventory.available(color.id) for color in selected)
-    for color in by_capacity:
-        if capacity >= required: break
-        if color.id in selected_ids: continue
-        if len(selected) < maximum:
-            selected.append(color); selected_ids.add(color.id); capacity += inventory.available(color.id); continue
-        weakest = min(selected, key=lambda item: (inventory.available(item.id), item.id))
-        if inventory.available(color.id) > inventory.available(weakest.id):
-            selected.remove(weakest); selected_ids.remove(weakest.id); capacity -= inventory.available(weakest.id)
-            selected.append(color); selected_ids.add(color.id); capacity += inventory.available(color.id)
-    if capacity < required:
-        raise ValueError("严格库存限色无法找到可行组合，请增加最大颜色数")
-    return selected
-
-
-def _nearest_grid(
-    pixels: np.ndarray, palette: Palette, profile: GenerationProfile,
-    inventory: Inventory | None,
-) -> tuple[PatternGrid, np.ndarray]:
-    colors = _allowed_colors(palette, profile, inventory)
-    if profile.inventory_policy == "严格不超库存" and inventory is not None:
-        colors = _strict_color_candidates(pixels, palette, colors, profile, inventory)
-    palette_rgb = palette.rgb_values if colors is palette.colors else np.array([color.rgb for color in colors], dtype=np.uint8)
-    palette_ok = palette.oklab_values if colors is palette.colors else srgb_to_oklab(palette_rgb)
+        raise ValueError("色板为空")
+    palette_rgb = palette.rgb_values
+    palette_ok = palette.oklab_values
     pixel_ok = srgb_to_oklab(pixels[..., :3])
     flat_pixels = pixel_ok.reshape(-1, 3)
     alpha = pixels[..., 3].reshape(-1)
-    tree = cKDTree(palette_ok)
-    if profile.inventory_policy != "严格不超库存" or inventory is None:
-        candidate_count = min(5, len(colors))
-        _, candidates = tree.query(flat_pixels, k=candidate_count)
-        if candidate_count == 1: candidates = candidates[:, None]
-        pixel_lab = srgb_to_lab(pixels[..., :3]).reshape(-1, 3)
-        palette_lab = palette.lab_values if colors is palette.colors else srgb_to_lab(palette_rgb)
-        candidate_delta = delta_e_ciede2000(pixel_lab[:, None, :], palette_lab[candidates])
-        best = np.argmin(candidate_delta, axis=1)
-        indices = candidates[np.arange(len(candidates)), best]
-        distances = candidate_delta[np.arange(len(candidates)), best]
-        cells = [None if alpha[i] < 32 else colors[int(index)].id for i, index in enumerate(indices)]
-        return PatternGrid(pixels.shape[1], pixels.shape[0], cells), distances[alpha >= 32]
-
-    opaque_count = int(np.count_nonzero(alpha >= 32))
-    remaining = np.array([inventory.available(color.id) for color in colors], dtype=np.int64)
-    if opaque_count > int(remaining.sum()):
-        raise ValueError(f"严格库存模式需要 {opaque_count} 颗，但当前可用库存只有 {int(remaining.sum())} 颗")
-    candidate_count = min(12, len(colors))
-    candidate_distances, candidate_indices = tree.query(flat_pixels, k=candidate_count)
-    if candidate_count == 1:
-        candidate_distances = candidate_distances[:, None]
-        candidate_indices = candidate_indices[:, None]
-    cells: list[str | None] = []
-    selected_distances: list[float] = []
-    for position, sample in enumerate(flat_pixels):
-        if alpha[position] < 32:
-            cells.append(None); continue
-        chosen = -1; chosen_distance = 0.0
-        for distance, index in zip(candidate_distances[position], candidate_indices[position]):
-            index = int(index)
-            if remaining[index] > 0:
-                chosen, chosen_distance = index, float(distance); break
-        if chosen < 0:
-            available_indices = np.flatnonzero(remaining > 0)
-            local_distances = np.linalg.norm(palette_ok[available_indices] - sample, axis=1)
-            local = int(np.argmin(local_distances))
-            chosen = int(available_indices[local]); chosen_distance = float(local_distances[local])
-        remaining[chosen] -= 1
-        cells.append(colors[chosen].id); selected_distances.append(chosen_distance)
-    return PatternGrid(pixels.shape[1], pixels.shape[0], cells), np.asarray(selected_distances)
-
-
-def _cleanup(grid: PatternGrid, passes: int = 1) -> PatternGrid:
-    result = grid.copy()
-    for _ in range(passes):
-        source = result.cells.copy()
-        for y in range(grid.height):
-            for x in range(grid.width):
-                index = y * grid.width + x
-                current = source[index]
-                neighbors: list[str] = []
-                for dy in (-1, 0, 1):
-                    for dx in (-1, 0, 1):
-                        nx, ny = x + dx, y + dy
-                        if (dx or dy) and 0 <= nx < grid.width and 0 <= ny < grid.height:
-                            value = source[ny * grid.width + nx]
-                            if value is not None:
-                                neighbors.append(value)
-                if not neighbors:
-                    continue
-                majority = max(set(neighbors), key=neighbors.count)
-                if current != majority and neighbors.count(majority) >= 5:
-                    result.cells[index] = majority
-    return result
+    candidate_count = min(5, len(colors))
+    candidates = _nearest_candidates(flat_pixels, palette_ok, candidate_count)
+    pixel_lab = srgb_to_lab(pixels[..., :3]).reshape(-1, 3)
+    candidate_delta = delta_e_ciede2000(pixel_lab[:, None, :], palette.lab_values[candidates])
+    best = np.argmin(candidate_delta, axis=1)
+    indices = candidates[np.arange(len(candidates)), best]
+    distances = candidate_delta[np.arange(len(candidates)), best]
+    cells = [None if alpha[i] < 32 else colors[int(index)].id for i, index in enumerate(indices)]
+    return PatternGrid(pixels.shape[1], pixels.shape[0], cells), distances[alpha >= 32]
 
 
 def _grid_mean_distance(pixels: np.ndarray, grid: PatternGrid, palette: Palette) -> float:
@@ -263,48 +198,15 @@ def generate_pattern(
     height: int,
     palette: Palette,
     profile: GenerationProfile,
-    inventory: Inventory | None = None,
 ) -> GenerationResult:
     with Image.open(image_path) as image:
         pixels = _sample_cells(image, width, height, profile)
-    use_dither = (
-        profile.target == "还原" and profile.dither_strength > 0
-        and profile.image_type in {"自动", "照片", "真人"}
-        and profile.inventory_policy not in {"仅用有库存色", "严格不超库存"}
-    )
+    use_dither = profile.dither_strength > 0 and profile.image_type in {"自动", "照片", "真人"}
     if use_dither:
         method = "atkinson" if profile.image_type == "真人" else "floyd-steinberg"
         grid, distances = error_diffusion(pixels, palette, method=method, strength=profile.dither_strength)
     else:
-        grid, distances = _nearest_grid(pixels, palette, profile, inventory)
-    # Unconstrained cleanup can increase a color's count. Strict assignment is
-    # already optimized per cell, so keep it intact to preserve the hard limit.
-    if profile.inventory_policy != "严格不超库存":
-        if profile.target == "干净":
-            grid = _cleanup(grid, passes=1)
-            grid, _ = remove_small_components(grid, maximum_size=2)
-            reduction = reduce_palette_colors(
-                grid, palette, profile.max_colors,
-                inventory=inventory if profile.inventory_policy != "忽略库存" else None,
-                activation_cost=0.18, shortage_cost=8.0,
-            )
-            grid = reduction.grid
-        elif profile.target == "省豆":
-            grid, _ = remove_dominant_border_region(grid)
-            grid = _cleanup(grid, passes=2)
-            grid, _ = remove_small_components(grid, maximum_size=3)
-            reduction = reduce_palette_colors(
-                grid, palette, max(2, profile.max_colors),
-                inventory=inventory if profile.inventory_policy != "忽略库存" else None,
-                activation_cost=0.65, shortage_cost=12.0, rare_color_cost=5.0,
-            )
-            grid = reduction.grid
-        else:
-            grid = reduce_palette_colors(
-                grid, palette, max(2, profile.max_colors),
-                inventory=inventory if profile.inventory_policy != "忽略库存" else None,
-            ).grid
-
+        grid, distances = _nearest_grid(pixels, palette)
     # Transparent pixels represent intentional empty cells, including padding
     # from the complete-image fit mode. Cleanup must not grow colors into them.
     opaque = pixels[..., 3].reshape(-1) >= 32
@@ -312,26 +214,11 @@ def generate_pattern(
         grid.cells[int(index)] = None
 
     counts = grid.counts()
-    missing = 0
-    if inventory and profile.inventory_policy == "允许缺货并生成采购清单":
-        missing = sum(max(0, amount - inventory.available(color)) for color, amount in counts.items())
-    if inventory and profile.inventory_policy == "严格不超库存":
-        short = {color: amount - inventory.available(color) for color, amount in counts.items() if amount > inventory.available(color)}
-        if short:
-            raise ValueError("严格库存模式下库存不足，请降低尺寸或补充库存")
     return GenerationResult(
-        target=profile.target,
         grid=grid,
         metrics=GenerationMetrics(
-            total_beads=sum(counts.values()), colors_used=len(counts), missing_beads=missing,
+            total_beads=sum(counts.values()), colors_used=len(counts),
             isolated_cells=isolated_count(grid), mean_distance=_grid_mean_distance(pixels, grid, palette),
         ),
         profile=profile,
     )
-
-
-def adjusted_preview(path: str | Path, brightness: float, contrast: float, saturation: float) -> Image.Image:
-    image = ImageOps.exif_transpose(Image.open(path)).convert("RGBA")
-    image = ImageEnhance.Brightness(image).enhance(brightness)
-    image = ImageEnhance.Contrast(image).enhance(contrast)
-    return ImageEnhance.Color(image).enhance(saturation)

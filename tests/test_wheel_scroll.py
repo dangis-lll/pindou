@@ -9,6 +9,7 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QScrollArea, QSpinBox, QVBoxLayout, QWidget
 
 from pindou.ui.wheel_scroll import WheelScrollFilter
+from pindou.ui.controls import StyledComboBox
 
 
 def test_wheel_over_spinbox_scrolls_page_without_changing_value() -> None:
@@ -29,3 +30,22 @@ def test_wheel_over_spinbox_scrolls_page_without_changing_value() -> None:
     assert spin.value() == 50
     assert scroll.verticalScrollBar().value() < before_scroll
     scroll.close(); app.processEvents()
+
+
+def test_styled_combo_popup_matches_control_and_has_no_horizontal_scroll() -> None:
+    app = QApplication.instance() or QApplication([])
+    combo = StyledComboBox(); combo.addItems(("MARD", "COCO", "MANMAN", "PANPAN", "MiXiaoWo"))
+    combo.resize(260, 42); combo.show(); app.processEvents(); combo.showPopup(); app.processEvents()
+    assert combo.view().window().width() == combo.width()
+    assert combo.view().horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert not combo.view().verticalScrollBar().isVisible()
+    combo.hidePopup(); combo.close(); app.processEvents()
+
+
+def test_styled_combo_only_scrolls_after_maximum_visible_rows() -> None:
+    app = QApplication.instance() or QApplication([])
+    combo = StyledComboBox(); combo.addItems(tuple(str(index) for index in range(20)))
+    combo.resize(260, 42); combo.show(); app.processEvents(); combo.showPopup(); app.processEvents()
+    assert combo.maxVisibleItems() == 8
+    assert combo.view().verticalScrollBar().isVisible()
+    combo.hidePopup(); combo.close(); app.processEvents()

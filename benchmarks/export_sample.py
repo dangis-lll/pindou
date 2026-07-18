@@ -6,12 +6,12 @@ from PySide6.QtWidgets import QApplication
 
 from pindou.core.models import BoardSpec, PatternGrid, PatternProject
 from pindou.exporters import export_pattern_pdf, export_pattern_png
-from pindou.palettes import get_palette_set
+from pindou.palettes import get_palette
 
 
 def main() -> None:
     app = QApplication.instance() or QApplication([])
-    palette = get_palette_set("MARD", "24 色"); width, height = 58, 29
+    palette = get_palette("MARD"); width, height = 58, 29
     ids = [color.id for color in palette.colors]
     cells = [ids[((x // 4) + (y // 4) * 3) % len(ids)] if (x + y) % 7 else None for y in range(height) for x in range(width)]
     project = PatternProject(

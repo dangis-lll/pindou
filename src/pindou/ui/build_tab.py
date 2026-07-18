@@ -37,7 +37,7 @@ class BuildTab(QWidget):
         self.guide = QCheckBox("下一颗引导"); self.guide.setChecked(True); self.guide.toggled.connect(self._refresh_current); tools.addWidget(self.guide)
         self.row_guide = QCheckBox("整行引导"); self.row_guide.toggled.connect(self._toggle_row_guide); tools.addWidget(self.row_guide)
         self.selection_mode = QToolButton(); self.selection_mode.setText("框选完成"); self.selection_mode.setCheckable(True); self.selection_mode.toggled.connect(self._selection_mode_changed); tools.addWidget(self.selection_mode)
-        for label, method in (("网格", "set_grid_visible"), ("板界", "set_board_boundaries_visible"), ("十格线", "set_position_guides_visible")):
+        for label, method in (("网格线", "set_grid_visible"), ("图纸边界", "set_board_boundaries_visible"), ("坐标轴", "set_position_guides_visible")):
             button = QToolButton(); button.setText(label); button.setCheckable(True); button.setChecked(True)
             button.toggled.connect(lambda checked, name=method: getattr(self.canvas, name)(checked)); tools.addWidget(button)
         tools.addStretch(); canvas_layout.addLayout(tools)
@@ -65,13 +65,7 @@ class BuildTab(QWidget):
             shortcut = QShortcut(QKeySequence(key), self); shortcut.activated.connect(callback)
 
     def reload(self) -> None:
-        project = self.context.project; counts = project.grid.counts()
-        if set(project.build.color_order) != set(counts):
-            old = [item for item in project.build.color_order if item in counts]
-            project.build.color_order = old + [item for item in counts if item not in old]
-        if project.build.color_order:
-            project.build.current_index = min(project.build.current_index, len(project.build.color_order) - 1)
-        else: project.build.current_index = 0
+        project = self.context.project; project.normalize_build(); counts = project.grid.counts()
         self.canvas.set_content(project.grid, self.context.palette, project.board)
         self.canvas.set_completed_cells(project.build.completed_cells)
         self.minimap.set_content(project.grid, self.context.palette)
