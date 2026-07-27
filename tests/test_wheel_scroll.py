@@ -34,7 +34,7 @@ def test_wheel_over_spinbox_scrolls_page_without_changing_value() -> None:
 
 def test_styled_combo_popup_matches_control_and_has_no_horizontal_scroll() -> None:
     app = QApplication.instance() or QApplication([])
-    combo = StyledComboBox(); combo.addItems(("MARD", "COCO", "MANMAN", "PANPAN", "MiXiaoWo"))
+    combo = StyledComboBox(); combo.addItems(("MARD", "MARD-221", "COCO", "MANMAN", "PANPAN", "MiXiaoWo"))
     combo.resize(260, 42); combo.show(); app.processEvents(); combo.showPopup(); app.processEvents()
     assert combo.view().window().width() == combo.width()
     assert combo.view().horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff

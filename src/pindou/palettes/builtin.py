@@ -6,11 +6,11 @@ from importlib.resources import files
 
 from pindou.core.models import Palette, PaletteColor
 
-BRANDS = ("MARD", "COCO", "MANMAN", "PANPAN", "MiXiaoWo")
+BRANDS = ("MARD", "MARD-221", "COCO", "MANMAN", "PANPAN", "MiXiaoWo")
 SOURCE_COMMIT = "2efee730f73dd4eb472ebde443a022d11f98bc21"
 SOURCE_URL = f"https://github.com/Zippland/perler-beads/blob/{SOURCE_COMMIT}/src/app/colorSystemMapping.json"
 _SOURCE_KEYS = {
-    "MARD": "MARD", "COCO": "COCO", "MANMAN": "漫漫",
+    "MARD": "MARD", "MARD-221": "MARD", "COCO": "COCO", "MANMAN": "漫漫",
     "PANPAN": "盼盼", "MiXiaoWo": "咪小窝",
 }
 
@@ -31,10 +31,13 @@ def get_palette(brand: str) -> Palette:
         code = str(mapping.get(source_key, "")).strip()
         if not code or code == "-" or code in seen_codes:
             continue
+        if brand == "MARD-221" and code[0].upper() > "M":
+            continue
         seen_codes.add(code)
         colors.append(PaletteColor(
             brand=brand, code=code, name=code, display_hex=display_hex.upper(),
             series="291 色跨品牌启动表", source=SOURCE_URL,
             version=SOURCE_COMMIT[:12], verified=False,
         ))
-    return Palette(brand=brand, colors=colors, set_name=f"完整启动表 · {len(colors)} 色")
+    set_name = "截至 M 系列" if brand == "MARD-221" else "完整启动表"
+    return Palette(brand=brand, colors=colors, set_name=f"{set_name} · {len(colors)} 色")
