@@ -90,6 +90,24 @@ def export_pattern_png(
 
     grid = project.grid
     lookup = palette.by_id()
+
+    if not show_codes:
+        cell = _cell_pixels(grid.width, grid.height, cell_pixels)
+        width = grid.width * cell
+        height = grid.height * cell
+        image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        for y in range(grid.height):
+            for x in range(grid.width):
+                color_id = grid.get(x, y)
+                if color_id is None or color_id not in lookup:
+                    continue
+                x0 = x * cell
+                y0 = y * cell
+                draw.rectangle((x0, y0, x0 + cell, y0 + cell), fill=lookup[color_id].display_hex)
+        image.save(destination, format="PNG", optimize=True, dpi=(300, 300))
+        return destination
+
     usages = usage_rows(project, palette)
     cell = _cell_pixels(grid.width, grid.height, cell_pixels)
     margin = max(36, cell * 2)
@@ -123,7 +141,7 @@ def export_pattern_png(
     for y in range(grid.height):
         for x in range(grid.width):
             color_id = grid.get(x, y)
-            x0 = grid_left + x * cell
+            x0 = grid_left + (grid.width - 1 - x) * cell
             y0 = grid_top + y * cell
             fill = lookup[color_id].display_hex if color_id in lookup else "#ECEDE8"
             draw.rectangle((x0, y0, x0 + cell, y0 + cell), fill=fill, outline="#CDD1CC", width=max(1, cell // 40))
@@ -139,7 +157,7 @@ def export_pattern_png(
 
     board = project.board
     for x in range(board.columns, grid.width, board.columns):
-        position = grid_left + x * cell
+        position = grid_left + (grid.width - x) * cell
         draw.line((position, grid_top, position, grid_bottom), fill="#1F6F5C", width=max(2, cell // 8))
     for y in range(board.rows, grid.height, board.rows):
         position = grid_top + y * cell
@@ -148,14 +166,14 @@ def export_pattern_png(
     axis_offset = max(18, int(cell * 0.65))
     axis_color = "#46534D"
     for x in coordinate_marks(0, grid.width):
-        position = grid_left + x * cell
+        position = grid_left + (grid.width - x) * cell
         draw.line((position, grid_top - 8, position, grid_top), fill=axis_color, width=max(1, cell // 40))
         draw.text((position, grid_top - axis_offset), str(x), fill=axis_color, font=axis_font, anchor="mm")
     for y in coordinate_marks(0, grid.height):
         position = grid_top + y * cell
         draw.line((grid_left - 8, position, grid_left, position), fill=axis_color, width=max(1, cell // 40))
         draw.text((grid_left - axis_offset, position), str(y), fill=axis_color, font=axis_font, anchor="mm")
-    draw.text((grid_right + axis_offset, grid_top - axis_offset), "X", fill=axis_color, font=axis_font, anchor="mm")
+    draw.text((grid_left - axis_offset, grid_top - axis_offset), "X", fill=axis_color, font=axis_font, anchor="mm")
     draw.text((grid_left - axis_offset, grid_bottom + axis_offset), "Y", fill=axis_color, font=axis_font, anchor="mm")
 
     legend_top = base_height
@@ -242,7 +260,7 @@ def export_pattern_pdf(project: PatternProject, palette: Palette, path: str | Pa
                     gx = board_x * board.columns + x
                     gy = board_y * board.rows + y
                     color_id = project.grid.get(gx, gy)
-                    px = left + x * cell
+                    px = left + (cols - 1 - x) * cell
                     py = grid_top - (y + 1) * cell
                     fill = lookup[color_id].display_hex if color_id in lookup else "#ECEDE8"
                     pdf.setFillColor(HexColor(fill))
@@ -265,7 +283,7 @@ def export_pattern_pdf(project: PatternProject, palette: Palette, path: str | Pa
             pdf.setStrokeColor(HexColor("#46534D"))
             pdf.setFont(font_name, 8)
             for coordinate in coordinate_marks(start_x, start_x + cols):
-                position = left + (coordinate - start_x) * cell
+                position = left + (cols - 1 - (coordinate - start_x)) * cell
                 pdf.line(position, grid_top, position, grid_top + 4)
                 pdf.drawCentredString(position, grid_top + 7, str(coordinate))
             for coordinate in coordinate_marks(start_y, start_y + rows):

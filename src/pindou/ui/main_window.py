@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
 )
 
 from pindou.exporters import export_pattern_pdf, export_pattern_png
-from pindou.persistence import save_grid
 from .build_tab import BuildTab
 from .context import AppContext
 from .editor_tab import EditorTab
@@ -134,7 +133,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(BuildTab(self.context), "02  制作模式")
         self._create_tab_actions(); self.setCentralWidget(self.tabs)
         QApplication.instance().installEventFilter(self)
-        self.statusBar().showMessage("当前内容仅保存在内存中 · 请按需导出 PNG、PDF 或 JSON", 6000)
+        self.statusBar().showMessage("当前内容仅保存在内存中 · 请按需导出 PNG 或 PDF", 6000)
         self.border_overlay = WindowBorderOverlay(self); self.border_overlay.setGeometry(self.rect()); self.border_overlay.raise_()
 
     def _create_tab_actions(self) -> None:
@@ -142,11 +141,10 @@ class MainWindow(QMainWindow):
         preview_png = QAction("预览 PNG…", self); preview_png.triggered.connect(lambda: self._export_png(False))
         pattern_png = QAction("坐标图纸模板 PNG…", self); pattern_png.triggered.connect(lambda: self._export_png(True))
         pattern_pdf = QAction("坐标图纸模板 PDF…", self); pattern_pdf.triggered.connect(self._export_pdf)
-        grid_json = QAction("可编辑图纸 JSON…", self); grid_json.triggered.connect(self._export_grid)
-        self.export_menu.addActions((preview_png, pattern_png, pattern_pdf, grid_json))
+        self.export_menu.addActions((preview_png, pattern_png, pattern_pdf))
 
         self.export_button = QToolButton(); self.export_button.setText("导出")
-        self.export_button.setToolTip("导出 PNG、PDF 或可编辑 JSON")
+        self.export_button.setToolTip("导出 PNG 或 PDF 图纸")
         self.export_button.setFixedSize(92, 36); self.export_button.setProperty("tabAction", True)
         self.export_button.setProperty("primaryTabAction", True); self.export_button.setMenu(self.export_menu)
         self.export_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -263,11 +261,6 @@ class MainWindow(QMainWindow):
     def _export_finished(self, worker: FunctionWorker) -> None:
         if worker in self._export_workers: self._export_workers.remove(worker)
 
-    def _export_grid(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "导出可编辑图纸 JSON", f"{self.context.project.name}.json", "JSON (*.json)")
-        if path:
-            grid, palette = deepcopy((self.context.project.grid, self.context.palette))
-            self._run_export(lambda: save_grid(grid, palette, path))
 
     def _toggle_theme(self, dark: bool) -> None:
         self.tabs.set_dark_top_bar(dark)
